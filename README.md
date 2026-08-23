@@ -391,3 +391,10 @@ npm run db:studio     # browse
 - **Username / Email**: `farmer@demo.com` *(or `farmer`)*
 - **Password**: `demo1234`
 - **Demo Farm**: Kumar Farm (3.2 ha, Lucknow)
+
+---
+
+## License & Attribution
+
+Developed by **Team Dev Dream**. Built for Indian smallholder farmers with open-source data from Open-Meteo, ISRIC SoilGrids, OpenStreetMap, and Agmarknet (data.gov.in).
+
