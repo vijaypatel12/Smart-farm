@@ -1,11 +1,20 @@
 /** @type {import('next').NextConfig} */
+const isStaticExport = process.env.NEXT_OUTPUT === 'export';
+
 const nextConfig = {
   reactStrictMode: true,
 
-  // Emit `.next/standalone` — a self-contained server with only the modules it
-  // actually imports. `frontend/Dockerfile` copies that directory and runs its
-  // `server.js`, so without this the image build fails on a missing path.
-  output: 'standalone',
+  // `NEXT_OUTPUT=export` emits `out/` so the Express backend can serve both the
+  // UI and `/api/*` from one single Render service & URL. Default stays
+  // `standalone` so `frontend/Dockerfile` keeps working unchanged.
+  output: isStaticExport ? 'export' : 'standalone',
+
+  ...(isStaticExport
+    ? {
+        trailingSlash: true,
+        images: { unoptimized: true },
+      }
+    : {}),
 
   // No `remotePatterns`, which means the image optimizer will only serve files
   // from this app's own `public/` directory.
@@ -19,38 +28,45 @@ const nextConfig = {
   // farmer's token as a blob (see `components/crop-photo.tsx`), and every
   // `next/image` in the app points at a local file.
 
-  async headers() {
-    return [
-      {
-        source: '/:path*',
-        headers: [
-          { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-        ],
-      },
-      // Cache static assets aggressively — they don't change between deploys
-      // and pre-caching them means the app shell loads instantly offline.
-      {
-        source: '/icons/:path*',
-        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
-      },
-      {
-        source: '/images/:path*',
-        headers: [
-          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
-        ],
-      },
-      // The manifest should be fresh but not stale for too long.
-      {
-        source: '/manifest.json',
-        headers: [
-          { key: 'Cache-Control', value: 'public, max-age=3600' },
-          { key: 'Content-Type', value: 'application/manifest+json' },
-        ],
-      },
-    ];
-  },
+  ...(!isStaticExport
+    ? {
+        async headers() {
+          return [
+            {
+              source: '/:path*',
+              headers: [
+                { key: 'X-Frame-Options', value: 'DENY' },
+                { key: 'X-Content-Type-Options', value: 'nosniff' },
+                { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+              ],
+            },
+            // Cache static assets aggressively — they don't change between deploys
+            // and pre-caching them means the app shell loads instantly offline.
+            {
+              source: '/icons/:path*',
+              headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+            },
+            {
+              source: '/images/:path*',
+              headers: [
+                {
+                  key: 'Cache-Control',
+                  value: 'public, max-age=86400, stale-while-revalidate=604800',
+                },
+              ],
+            },
+            // The manifest should be fresh but not stale for too long.
+            {
+              source: '/manifest.json',
+              headers: [
+                { key: 'Cache-Control', value: 'public, max-age=3600' },
+                { key: 'Content-Type', value: 'application/manifest+json' },
+              ],
+            },
+          ];
+        },
+      }
+    : {}),
 };
 
 module.exports = nextConfig;

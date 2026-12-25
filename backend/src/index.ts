@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -18,40 +20,55 @@ const app = express();
 // Without this, rate limiting would bucket every user together.
 app.set('trust proxy', 1);
 
-app.use(
-  helmet({
-    // Uploaded crop photos are served to a different origin (the frontend).
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-
-    /**
-     * This server returns JSON and image bytes — never HTML that a browser
-     * will execute. So the policy can be close to "nothing is allowed": there
-     * is no script, style or frame for it to permit.
-     *
-     * It was previously disabled outright. That is a different thing from
-     * being unnecessary: without a policy, any HTML that does get served —
-     * an error page from a dependency, a future admin view — inherits the
-     * browser's permissive default. The frontend's own CSP is separate and
-     * does not cover this origin.
-     */
-    contentSecurityPolicy: {
-      useDefaults: false,
-      directives: {
-        defaultSrc: ["'none'"],
-        // Photos are streamed from this origin by the crop-health route.
-        imgSrc: ["'self'", 'data:'],
-        frameAncestors: ["'none'"],
-        baseUri: ["'none'"],
-        formAction: ["'none'"],
-      },
+const apiHelmet = helmet({
+  // Uploaded crop photos are served to a different origin (when split).
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'none'"],
+      // Photos are streamed from this origin by the crop-health route.
+      imgSrc: ["'self'", 'data:'],
+      frameAncestors: ["'none'"],
+      baseUri: ["'none'"],
+      formAction: ["'none'"],
     },
-  }),
+  },
+});
+
+const webHelmet = helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  // Google Sign-In popups need cross-origin opener communication.
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", 'https://accounts.google.com'],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      connectSrc: ["'self'", 'https:'],
+      frameSrc: ["'self'", 'https://accounts.google.com'],
+      mediaSrc: ["'self'", 'blob:'],
+      frameAncestors: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+});
+
+// Allow the configured frontend, Render's own URL (single-service mode), and local dev origins.
+const allowedOrigins = new Set(
+  [
+    config.FRONTEND_URL,
+    process.env.RENDER_EXTERNAL_URL,
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ].filter(Boolean),
 );
 
-// Allow the configured frontend plus local development origins.
-const allowedOrigins = new Set(
-  [config.FRONTEND_URL, 'http://localhost:3000', 'http://127.0.0.1:3000'].filter(Boolean),
-);
+app.use('/api', apiHelmet);
 
 app.use(
   cors({
@@ -120,6 +137,47 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.use('/api', apiRouter);
+
+// Serve the statically exported Next.js frontend when built (`NEXT_OUTPUT=export`),
+// enabling a single unified service & URL for both UI and `/api/*`.
+const frontendDistCandidates = [
+  process.env.FRONTEND_DIST_DIR,
+  path.resolve(__dirname, '../../frontend/out'),
+].filter((p): p is string => Boolean(p));
+const frontendDistDir = frontendDistCandidates.find((dir) =>
+  fs.existsSync(path.join(dir, 'index.html')),
+);
+
+if (frontendDistDir) {
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api')) {
+      next();
+      return;
+    }
+    webHelmet(req, res, next);
+  });
+
+  app.use(
+    express.static(frontendDistDir, {
+      index: 'index.html',
+      extensions: ['html'],
+      maxAge: '1h',
+    }),
+  );
+
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api')) {
+      next();
+      return;
+    }
+    const notFoundPage = path.join(frontendDistDir, '404.html');
+    if (fs.existsSync(notFoundPage)) {
+      res.status(404).sendFile(notFoundPage);
+      return;
+    }
+    res.sendFile(path.join(frontendDistDir, 'index.html'));
+  });
+}
 
 app.use(notFoundHandler);
 app.use(errorHandler);

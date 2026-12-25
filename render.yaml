@@ -1,21 +1,16 @@
-# Render Blueprint for Smart Farm DSS
+# Render Blueprint for Smart Farm DSS (Single unified service: UI + API on one URL)
 # Docs: https://render.com/docs/blueprint-spec
 #
-# Deploy: Render Dashboard -> New + -> Blueprint -> select vijaypatel12/Smart-farm
-#
-# Before applying:
-#   1. Create a free MongoDB Atlas M0 cluster (replica set required by Prisma)
-#      and allow network access (0.0.0.0/0).
-#   2. Push schema & seed once from local machine:
-#        DATABASE_URL="<atlas-url>" npm run db:push
-#        DATABASE_URL="<atlas-url>" npm run db:seed
+# Both the statically exported Next.js 14 frontend (`frontend/out`) and the
+# Express + Prisma API (`/api/*`) run inside ONE Render web service and share
+# the exact same URL (e.g. https://smart-farm.onrender.com/dashboard/).
 #
 # Optional backend env vars (add manually in Render Dashboard if needed —
 # leave unset instead of setting empty strings, especially for EMAIL_USER /
 # EMAIL_APP_PASSWORD which Zod validates strictly when present):
 #   - GEMINI_API_KEY       (free key from https://aistudio.google.com/apikey for crop photo analysis)
 #   - DATA_GOV_IN_API_KEY  (free key from https://data.gov.in/ for live mandi prices)
-#   - GOOGLE_CLIENT_ID     (for Google Sign-In; add matching NEXT_PUBLIC_GOOGLE_CLIENT_ID on frontend)
+#   - GOOGLE_CLIENT_ID     (for Google Sign-In; also rebuild with NEXT_PUBLIC_GOOGLE_CLIENT_ID)
 #   - EMAIL_USER           (Gmail address for OTP emails)
 #   - EMAIL_APP_PASSWORD   (16-char Google App Password)
 #   - PLANT_ID_API_KEY     (paid fallback vision provider)
@@ -23,14 +18,12 @@
 # Note: On the free plan, backend/uploads/ is ephemeral (resets on redeploy/restart).
 
 services:
-  # ── Backend API (Express + Prisma + MongoDB Atlas) ──────────────────────────
   - type: web
-    name: smart-farm-backend
+    name: smart-farm
     runtime: node
     plan: free
-    rootDir: backend
-    buildCommand: npm install --include=dev && npx prisma generate && npm run build
-    startCommand: npm start
+    buildCommand: npm install --include=dev && npm run db:generate && npm run build:backend && NEXT_OUTPUT=export NEXT_PUBLIC_API_URL=/api npm run build:frontend
+    startCommand: npm run start --workspace=backend
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
@@ -42,33 +35,7 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: FRONTEND_URL
-        # Exact deployed frontend URL, NO trailing slash (e.g. https://smart-farm-frontend.onrender.com)
-        sync: false
-      - key: PUBLIC_URL
-        # Exact deployed backend URL, NO trailing slash (e.g. https://smart-farm-backend.onrender.com)
-        sync: false
       - key: UPLOAD_DIR
         value: uploads
       - key: OLLAMA_VISION_ENABLED
         value: "false"
-
-  # ── Frontend Dashboard (Next.js 14) ─────────────────────────────────────────
-  - type: web
-    name: smart-farm-frontend
-    runtime: node
-    plan: free
-    rootDir: frontend
-    buildCommand: npm install --include=dev && npm run build
-    # Overrides package.json's hardcoded `-p 3000` so Render's dynamic $PORT binds cleanly.
-    startCommand: npx next start -H 0.0.0.0 -p $PORT
-    healthCheckPath: /
-    autoDeploy: true
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: NODE_VERSION
-        value: "20.18.0"
-      - key: NEXT_PUBLIC_API_URL
-        # Must be set before build: https://<your-backend-url>/api
-        sync: false
